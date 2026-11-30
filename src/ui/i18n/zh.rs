@@ -654,12 +654,18 @@ pub fn translate_zh(key: L10nKey) -> Option<&'static str> {
         L10nKey::ConfirmCloseNever => "从不",
         L10nKey::ConfirmCloseWhenBusy => "有程序在运行时",
         L10nKey::ConfirmCloseAlways => "总是",
-        L10nKey::SettingsTabBarStyle => "标签栏样式",
-        L10nKey::SettingsTabBarStyleDesc => "圆角标签与左侧栏，或 tmux 风格的文本状态栏。",
+        L10nKey::SettingsTmuxTabs => "tmux 风格标签",
+        L10nKey::SettingsTmuxTabsDesc => {
+            "将标签页绘制成 tmux 的窗口行：单行文本，与终端字体大小一致，可与侧边栏同时使用。"
+        }
         L10nKey::SettingsTabBarHeight => "标签栏高度",
-        L10nKey::SettingsTabBarHeightDesc => "标签在顶部或底部时，横向标签栏的高度。",
+        L10nKey::SettingsTabBarHeightDesc => {
+            "标签在顶部或底部、使用经典标签样式时，横向标签栏的高度。"
+        }
         L10nKey::SettingsTabBarPosition => "标签栏位置",
-        L10nKey::SettingsTabBarPositionDesc => "顶部、底部，或左侧垂直侧栏。",
+        L10nKey::SettingsTabBarPositionDesc => {
+            "顶部、底部，或左侧垂直侧栏。使用 tmux 风格标签时，侧栏单独开关。"
+        }
         L10nKey::SettingsSidebarGrouping => "自动分组",
         L10nKey::SettingsSidebarGroupingDesc => {
             "未固定的标签页按 git 仓库分组，SSH 标签页按主机分组。"
@@ -1046,8 +1052,8 @@ pub fn translate_zh(key: L10nKey) -> Option<&'static str> {
         L10nKey::SettingsSearchPromptEditorKeywords => {
             "提示符编辑器 提示符 编辑器 原生输入 行编辑 键位 快捷键 输入法 粘贴 prompt editor native shell input zle readline"
         }
-        L10nKey::SettingsSearchTabBarStyleKeywords => {
-            "标签栏样式 tmux 状态栏 文本 标签 tab bar style status line"
+        L10nKey::SettingsSearchTmuxTabsKeywords => {
+            "tmux 标签 样式 状态栏 文本 窗口 tab tmux style status line window"
         }
         L10nKey::SettingsSearchTabBarHeightKeywords => {
             "标签栏高度 高度 太高 变矮 尺寸 顶部 底部 tab bar height size strip"

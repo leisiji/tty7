@@ -756,13 +756,17 @@ pub fn translate_ja(key: L10nKey) -> Option<&'static str> {
         L10nKey::ConfirmCloseWhenBusy => "実行中のときのみ",
         L10nKey::ConfirmCloseAlways => "常に確認",
         L10nKey::SettingsNewTabPositionDesc => "新しく開いたタブが挿入される場所",
-        L10nKey::SettingsTabBarStyle => "タブバーのスタイル",
-        L10nKey::SettingsTabBarStyleDesc => "角丸チップと左レール、または tmux 風のテキスト行",
+        L10nKey::SettingsTmuxTabs => "tmux 風タブ",
+        L10nKey::SettingsTmuxTabsDesc => {
+            "タブを tmux のウィンドウ行として表示します。1 行のテキストで、ターミナルのフォントサイズに合わせます。サイドバーと併用できます。"
+        }
         L10nKey::SettingsTabBarHeight => "タブバーの高さ",
-        L10nKey::SettingsTabBarHeightDesc => "タブが上部・下部にあるときの横バーの高さ。",
+        L10nKey::SettingsTabBarHeightDesc => {
+            "タブが上部・下部にあり、従来のスタイルのときの横バーの高さ。"
+        }
         L10nKey::SettingsTabBarPosition => "タブバーの位置",
         L10nKey::SettingsTabBarPositionDesc => {
-            "タブを上部・下部の横一列、または左側の縦サイドバーとして表示"
+            "タブを上部・下部の横一列、または左側の縦サイドバーとして表示。tmux 風タブではサイドバーを別に切り替えます"
         }
         L10nKey::SettingsSidebarGrouping => "自動グループ化",
         L10nKey::SettingsSidebarGroupingDesc => {
@@ -1180,8 +1184,8 @@ pub fn translate_ja(key: L10nKey) -> Option<&'static str> {
         L10nKey::SettingsSearchPromptEditorKeywords => {
             "プロンプト エディター ネイティブ シェル 入力 行編集 キーバインド 貼り付け prompt editor native shell input zle readline"
         }
-        L10nKey::SettingsSearchTabBarStyleKeywords => {
-            "タブ tmux スタイル ステータス行 テキスト tab bar style status line"
+        L10nKey::SettingsSearchTmuxTabsKeywords => {
+            "タブ tmux スタイル ステータス行 テキスト ウィンドウ tab tmux style status line window"
         }
         L10nKey::SettingsSearchTabBarHeightKeywords => {
             "タブ 高さ サイズ 上部 下部 バー tab bar height size strip"

@@ -12,7 +12,7 @@ use std::sync::Arc;
 use crate::core::actions::*;
 use crate::core::config::{
     Config, CursorStyle as ConfigCursorStyle, MouseZoomModifier, NewTabPosition, RightPanelTab,
-    ShellConfig, TabBarPosition, TabBarStyle, WindowBackdrop,
+    ShellConfig, TabBarPosition, WindowBackdrop,
 };
 use crate::core::session::{
     Session, SessionAxis, SessionPane, SessionTab, WorkspaceId, WorkspaceStore,
@@ -4021,31 +4021,36 @@ impl Tty7App {
     }
 
     pub(crate) fn set_tab_bar_position(&mut self, pos: TabBarPosition, cx: &mut Context<Self>) {
-        self.update_config(cx, |cfg| cfg.tab_bar_position = pos);
+        self.update_config(cx, |cfg| {
+            // With the tmux line up the rail and the line are independent:
+            // moving the line between the top and bottom must not fold the
+            // rail away. Record where it was before the position changes.
+            if cfg.tmux_tabs {
+                cfg.sidebar_visible = Some(cfg.tabs_in_sidebar());
+                // There is no left form to draw. A reset asks for the
+                // default left; keep the line at an end instead.
+                cfg.tab_bar_position = match pos {
+                    TabBarPosition::Left => TabBarPosition::Bottom,
+                    end => end,
+                };
+            } else {
+                cfg.tab_bar_position = pos;
+            }
+        });
     }
 
     pub(crate) fn set_tab_bar_height(&mut self, height: f32, cx: &mut Context<Self>) {
-        let style = cx.global::<Config>().tab_bar_style;
         let height = height.clamp(
-            crate::core::config::tab_bar_min_height(style),
+            crate::core::config::TAB_BAR_HEIGHT_MIN_STANDARD,
             crate::core::config::TAB_BAR_HEIGHT_MAX,
         );
         self.update_config(cx, |cfg| cfg.tab_bar_height = height);
     }
 
-    pub(crate) fn set_tab_bar_style(&mut self, style: TabBarStyle, cx: &mut Context<Self>) {
+    pub(crate) fn set_tmux_tabs(&mut self, on: bool, cx: &mut Context<Self>) {
         self.update_config(cx, |cfg| {
-            cfg.tab_bar_style = style;
-            // The tmux line has no vertical form. Ask for it while the rail is
-            // up and the rail gives way to the bar at the top, rather than
-            // showing neither.
-            if style == TabBarStyle::Tmux && cfg.tab_bar_position == TabBarPosition::Left {
-                cfg.tab_bar_position = TabBarPosition::Top;
-            }
-            // A chiptstrip cannot be shorter than its chips; a text line that
-            // was allowed to shrink comes back up to the standard floor.
-            let floor = crate::core::config::tab_bar_min_height(style);
-            cfg.tab_bar_height = cfg.tab_bar_height.max(floor);
+            cfg.tmux_tabs = on;
+            cfg.normalize_tmux_layout();
         });
     }
 
@@ -4055,28 +4060,33 @@ impl Tty7App {
 
     pub(crate) fn toggle_tab_sidebar(&mut self, cx: &mut Context<Self>) {
         let cfg = cx.global::<Config>();
-        let next = match (cfg.tab_bar_style, cfg.tab_bar_position) {
-            // The tmux line has two ends and no rail, so it cycles those.
-            (TabBarStyle::Tmux, TabBarPosition::Top) => TabBarPosition::Bottom,
-            (TabBarStyle::Tmux, _) => TabBarPosition::Top,
-            (_, TabBarPosition::Top) => TabBarPosition::Bottom,
-            (_, TabBarPosition::Bottom) => TabBarPosition::Left,
-            (_, TabBarPosition::Left) => TabBarPosition::Top,
+        let next = match (cfg.tmux_tabs, cfg.tab_bar_position) {
+            // The tmux line has two ends; the rail is toggled on its own.
+            (true, TabBarPosition::Top) => TabBarPosition::Bottom,
+            (true, _) => TabBarPosition::Top,
+            (false, TabBarPosition::Top) => TabBarPosition::Bottom,
+            (false, TabBarPosition::Bottom) => TabBarPosition::Left,
+            (false, TabBarPosition::Left) => TabBarPosition::Top,
         };
         self.set_tab_bar_position(next, cx);
     }
 
     pub(crate) fn toggle_left_panel(&mut self, cx: &mut Context<Self>) {
-        let tmux_style = cx.global::<Config>().tab_bar_style == TabBarStyle::Tmux;
-        // The rail is a standard-style thing. Asked for while the tmux line
-        // is up, it brings the rail and its style back together instead of
-        // switching to a position the tmux line cannot show.
-        if tmux_style {
-            self.sidebar_collapsed = false;
+        // With the tmux line up the rail is a surface of its own: opening it
+        // leaves the line at the end it was already on. Only the classic
+        // layout still moves the tabs into the rail.
+        if cx.global::<Config>().tmux_tabs {
+            let open = self.left_panel_open(cx);
+            // The live field is what the layout reads this frame; the config
+            // key alone would only take effect on the next load.
+            if !open {
+                self.sidebar_collapsed = false;
+            }
             self.update_config(cx, |cfg| {
-                cfg.tab_bar_style = TabBarStyle::Standard;
-                cfg.tab_bar_position = TabBarPosition::Left;
-                cfg.sidebar_collapsed = false;
+                cfg.sidebar_visible = Some(!open);
+                if !open {
+                    cfg.sidebar_collapsed = false;
+                }
             });
             cx.notify();
             return;
@@ -5283,11 +5293,7 @@ impl Tty7App {
                 // nowhere.
                 Axis::Horizontal => {
                     let mut band = strip_band(viewport, pad);
-                    let style = cx.global::<Config>().tab_bar_style;
-                    band.size.height = px(cx.global::<Config>().tab_bar_height.clamp(
-                        crate::core::config::tab_bar_min_height(style),
-                        crate::core::config::TAB_BAR_HEIGHT_MAX,
-                    ));
+                    band.size.height = px(cx.global::<Config>().horizontal_tab_bar_height());
                     if cx.global::<Config>().tab_bar_at_bottom() {
                         band.origin.y = viewport.height - pad.bottom - band.size.height;
                     }
@@ -7348,7 +7354,7 @@ impl Tty7App {
             L10nKey::SettingsTabBarPosition => {
                 self.set_tab_bar_position(defaults.tab_bar_position, cx)
             }
-            L10nKey::SettingsTabBarStyle => self.set_tab_bar_style(defaults.tab_bar_style, cx),
+            L10nKey::SettingsTmuxTabs => self.set_tmux_tabs(defaults.tmux_tabs, cx),
             L10nKey::SettingsTabBarHeight => self.set_tab_bar_height(defaults.tab_bar_height, cx),
             L10nKey::SettingsSidebarGrouping => {
                 self.set_sidebar_auto_grouping(defaults.sidebar_auto_grouping, cx)
@@ -9702,18 +9708,19 @@ impl Render for Tty7App {
         // blank and write again.
         let tab_landing = self.tab_landing(window, cx);
         let detach_caret = self.detach_caret(window, cx);
-        let tab_bar_style = cx.global::<Config>().tab_bar_style;
-        // A hand-edited config can ask for the tmux line on the left. It has
-        // no vertical form, so it is read as the top bar rather than dropped.
-        let tab_bar_position = match (tab_bar_style, cx.global::<Config>().tab_bar_position) {
-            (TabBarStyle::Tmux, TabBarPosition::Left) => TabBarPosition::Top,
+        let tmux_tabs = cx.global::<Config>().tmux_tabs;
+        // The tmux line has no vertical form, but it is not exclusive with
+        // the sidebar: a `Left` position keeps the rail and draws the line
+        // above the workspace.
+        let tab_bar_position = match (tmux_tabs, cx.global::<Config>().tab_bar_position) {
+            // The tmux line has no vertical form. A file from before the rail
+            // became independent still names the left; draw the line at the
+            // top there rather than dropping it.
+            (true, TabBarPosition::Left) => TabBarPosition::Top,
             (_, position) => position,
         };
         let tab_bar_at_bottom = cx.global::<Config>().tab_bar_at_bottom();
-        let configured_tab_bar_height = cx.global::<Config>().tab_bar_height.clamp(
-            crate::core::config::tab_bar_min_height(tab_bar_style),
-            crate::core::config::TAB_BAR_HEIGHT_MAX,
-        );
+        let configured_tab_bar_height = cx.global::<Config>().horizontal_tab_bar_height();
         // The left rail owns its own width; this height is the horizontal
         // bar's. The top row is still a full title bar when the tabs live in
         // the rail or at the bottom — it carries the window chrome and the
@@ -9738,7 +9745,7 @@ impl Render for Tty7App {
         // when they live in the rail or along the bottom it goes, leaving the
         // terminal the whole window.
         let hide_top_bar = !top_bar_shown(window.is_fullscreen(), tab_bar_position);
-        let tmux_horizontal = tab_bar_style == TabBarStyle::Tmux && !vertical;
+        let tmux_horizontal = tmux_tabs;
         // With the tabs along the bottom the top row is no longer the tab
         // bar: it is the status bar again — Search Everywhere, the new-tab
         // tile and the window chrome — and the tabs get a row of their own.
@@ -9850,7 +9857,7 @@ impl Render for Tty7App {
                 .h(px(bottom_bar_height))
                 .border_t(px(TITLE_BAR_BORDER))
                 .border_color(cx.theme().sidebar_border)
-                .when(tab_bar_style == TabBarStyle::Tmux, |bar| {
+                .when(tmux_tabs, |bar| {
                     bar.bg(crate::ui::theme::rail_surface_color(cx))
                 })
                 .child(

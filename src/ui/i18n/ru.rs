@@ -804,16 +804,18 @@ pub fn translate_ru(key: L10nKey) -> Option<&'static str> {
         L10nKey::ConfirmCloseNever => "Никогда",
         L10nKey::ConfirmCloseWhenBusy => "Если что-то запущено",
         L10nKey::ConfirmCloseAlways => "Всегда",
-        L10nKey::SettingsTabBarStyle => "Стиль панели вкладок",
-        L10nKey::SettingsTabBarStyleDesc => {
-            "Скруглённые вкладки и левая панель или строка в стиле tmux."
+        L10nKey::SettingsTmuxTabs => "Вкладки в стиле tmux",
+        L10nKey::SettingsTmuxTabsDesc => {
+            "Показывать вкладки строкой окон tmux: одна текстовая строка размером со шрифт терминала. Работает вместе с боковой панелью."
         }
         L10nKey::SettingsTabBarHeight => "Высота панели вкладок",
         L10nKey::SettingsTabBarHeightDesc => {
-            "Высота горизонтальной панели, когда вкладки сверху или снизу."
+            "Высота классической панели вкладок, когда вкладки сверху или снизу."
         }
         L10nKey::SettingsTabBarPosition => "Положение вкладок",
-        L10nKey::SettingsTabBarPositionDesc => "Сверху, снизу или боковая панель слева.",
+        L10nKey::SettingsTabBarPositionDesc => {
+            "Сверху, снизу или боковая панель слева. С вкладками в стиле tmux панель включается отдельно."
+        }
         L10nKey::SettingsSidebarGrouping => "Автогруппировка",
         L10nKey::SettingsSidebarGroupingDesc => {
             "Группировать незакреплённые вкладки по репозиторию Git, SSH-вкладки по хосту."
@@ -1231,8 +1233,8 @@ pub fn translate_ru(key: L10nKey) -> Option<&'static str> {
         L10nKey::SettingsSearchPromptEditorKeywords => {
             "приглашение редактор оболочка ввод строка сочетания вставка prompt editor native shell input line editor zle readline fish keybindings ime paste"
         }
-        L10nKey::SettingsSearchTabBarStyleKeywords => {
-            "вкладки tmux стиль строка состояния панель tab bar style status line"
+        L10nKey::SettingsSearchTmuxTabsKeywords => {
+            "вкладки tmux стиль строка состояния текст окно tab tmux style status line window"
         }
         L10nKey::SettingsSearchTabBarHeightKeywords => {
             "вкладки высота размер сверху снизу панель tab bar height size strip"

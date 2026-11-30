@@ -749,16 +749,18 @@ pub fn translate_en(key: L10nKey) -> &'static str {
         L10nKey::ConfirmCloseNever => "Never",
         L10nKey::ConfirmCloseWhenBusy => "When busy",
         L10nKey::ConfirmCloseAlways => "Always",
-        L10nKey::SettingsTabBarStyle => "Tab bar style",
-        L10nKey::SettingsTabBarStyleDesc => {
-            "Rounded chips and the left rail, or a tmux-style text line."
+        L10nKey::SettingsTmuxTabs => "tmux-style tabs",
+        L10nKey::SettingsTmuxTabsDesc => {
+            "Draw the tabs as tmux's window line: one text row, sized to the terminal font. Works alongside the sidebar."
         }
         L10nKey::SettingsTabBarHeight => "Tab bar height",
         L10nKey::SettingsTabBarHeightDesc => {
-            "Height of the horizontal bar when the tabs are at the top or bottom."
+            "Height of the classic tab bar when the tabs are at the top or bottom."
         }
         L10nKey::SettingsTabBarPosition => "Tab bar position",
-        L10nKey::SettingsTabBarPositionDesc => "Top, bottom, or a sidebar on the left.",
+        L10nKey::SettingsTabBarPositionDesc => {
+            "Top, bottom, or a sidebar on the left. With tmux-style tabs, the sidebar opens separately."
+        }
         L10nKey::SettingsSidebarGrouping => "Auto grouping",
         L10nKey::SettingsSidebarGroupingDesc => {
             "Group unpinned tabs by git repository, SSH tabs by host."
@@ -1123,9 +1125,7 @@ pub fn translate_en(key: L10nKey) -> &'static str {
         L10nKey::SettingsSearchPromptEditorKeywords => {
             "prompt editor native shell input line editor zle readline fish keybindings ime paste"
         }
-        L10nKey::SettingsSearchTabBarStyleKeywords => {
-            "tabs tmux style status line strip chips rail"
-        }
+        L10nKey::SettingsSearchTmuxTabsKeywords => "tabs tmux style status line strip text window",
         L10nKey::SettingsSearchTabBarHeightKeywords => {
             "tabs height tall short size bar strip top bottom"
         }

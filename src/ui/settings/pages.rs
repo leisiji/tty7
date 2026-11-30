@@ -1415,18 +1415,17 @@ impl Tty7App {
             NewTabPosition::AfterCurrent => 0,
             NewTabPosition::End => 1,
         };
-        let tmux_tabs = cfg.tab_bar_style == crate::core::config::TabBarStyle::Tmux;
-        // tmux's window line is horizontal, so it offers the two ends only.
-        // The classic style keeps its left rail as well.
-        let tab_bar_idx = match cfg.tab_bar_position {
-            TabBarPosition::Top => 0,
-            TabBarPosition::Bottom => 1,
-            // The tmux line has no left form, and is drawn at the top; the
-            // choice has to show what is actually on screen.
-            TabBarPosition::Left if tmux_tabs => 0,
-            TabBarPosition::Left => 2,
+        let tmux_tabs = cfg.tmux_tabs;
+        // With the tmux line up this control moves the line between the two
+        // ends of the window; the rail has its own toggle. The classic layout
+        // keeps the left rail as a third position.
+        let tab_bar_idx = match (tmux_tabs, cfg.tab_bar_position) {
+            (true, TabBarPosition::Bottom) => 1,
+            (true, _) => 0,
+            (false, TabBarPosition::Top) => 0,
+            (false, TabBarPosition::Bottom) => 1,
+            (false, TabBarPosition::Left) => 2,
         };
-        let tab_bar_style_idx = usize::from(tmux_tabs);
         let tab_bar_height = cfg.tab_bar_height;
         let sidebar_auto_grouping = cfg.sidebar_auto_grouping;
         let confirm_idx = match cfg.confirm_close {
@@ -1492,29 +1491,12 @@ impl Tty7App {
                 this.set_tab_bar_position(pos, cx);
             },
         );
-        let tab_bar_style = self.settings_choice(
-            "wt-tab-bar-style",
-            &[t(L10nKey::SettingsDefault), "tmux"],
-            tab_bar_style_idx,
-            cx,
-            |this, ix, _w, cx| {
-                this.set_tab_bar_style(
-                    match ix {
-                        0 => crate::core::config::TabBarStyle::Standard,
-                        _ => crate::core::config::TabBarStyle::Tmux,
-                    },
-                    cx,
-                );
-            },
-        );
-        // The tmux line may sit at one text row's height; chips need room for
-        // the 30 px card, so the standard style keeps the larger floor.
-        let height_steps: Vec<f32> = match tmux_tabs {
-            true => vec![
-                16., 18., 20., 22., 24., 28., 32., 36., 40., 44., 48., 56., 64., 72.,
-            ],
-            false => vec![32., 36., 40., 44., 48., 56., 64., 72.],
-        };
+        let tmux_style = self.settings_switch("wt-tmux-tabs", tmux_tabs, cx, |this, on, _, cx| {
+            this.set_tmux_tabs(on, cx)
+        });
+        // The chips need room for the 30 px card. The tmux line ignores this:
+        // it is drawn at one terminal text row, whatever the font is set to.
+        let height_steps: Vec<f32> = vec![32., 36., 40., 44., 48., 56., 64., 72.];
         let height_labels: Vec<String> = height_steps
             .iter()
             .map(|step| format!("{step:.0} px"))
@@ -1537,48 +1519,51 @@ impl Tty7App {
             cx,
             |this, on, _, cx| this.set_sidebar_auto_grouping(on, cx),
         );
+        let mut rows = vec![
+            self.settings_row(
+                t(L10nKey::SettingsNewTabPosition),
+                t(L10nKey::SettingsNewTabPositionDesc),
+                new_tab,
+                cx,
+            ),
+            self.settings_row(
+                t(L10nKey::SettingsTmuxTabs),
+                t(L10nKey::SettingsTmuxTabsDesc),
+                tmux_style,
+                cx,
+            ),
+            self.settings_row(
+                t(L10nKey::SettingsTabBarPosition),
+                t(L10nKey::SettingsTabBarPositionDesc),
+                tab_bar,
+                cx,
+            ),
+        ];
+        // Nothing to choose: the tmux line is always one terminal text row.
+        if !tmux_tabs {
+            rows.push(self.settings_row(
+                t(L10nKey::SettingsTabBarHeight),
+                t(L10nKey::SettingsTabBarHeightDesc),
+                tab_bar_height_control,
+                cx,
+            ));
+        }
+        rows.push(self.settings_row(
+            t(L10nKey::SettingsSidebarGrouping),
+            t(L10nKey::SettingsSidebarGroupingDesc),
+            grouping,
+            cx,
+        ));
+        rows.push(self.settings_row(
+            t(L10nKey::SettingsConfirmClose),
+            t(L10nKey::SettingsConfirmCloseDesc),
+            confirm,
+            cx,
+        ));
         self.settings_group(
             Some(t(L10nKey::SettingsTabs)),
             None,
-            [
-                self.settings_row(
-                    t(L10nKey::SettingsNewTabPosition),
-                    t(L10nKey::SettingsNewTabPositionDesc),
-                    new_tab,
-                    cx,
-                ),
-                self.settings_row(
-                    t(L10nKey::SettingsTabBarStyle),
-                    t(L10nKey::SettingsTabBarStyleDesc),
-                    tab_bar_style,
-                    cx,
-                ),
-                self.settings_row(
-                    t(L10nKey::SettingsTabBarPosition),
-                    t(L10nKey::SettingsTabBarPositionDesc),
-                    tab_bar,
-                    cx,
-                ),
-                self.settings_row(
-                    t(L10nKey::SettingsTabBarHeight),
-                    t(L10nKey::SettingsTabBarHeightDesc),
-                    tab_bar_height_control,
-                    cx,
-                ),
-                self.settings_row(
-                    t(L10nKey::SettingsSidebarGrouping),
-                    t(L10nKey::SettingsSidebarGroupingDesc),
-                    grouping,
-                    cx,
-                ),
-                self.settings_row(
-                    t(L10nKey::SettingsConfirmClose),
-                    t(L10nKey::SettingsConfirmCloseDesc),
-                    confirm,
-                    cx,
-                ),
-            ]
-            .map(IntoElement::into_any_element),
+            rows.into_iter().map(IntoElement::into_any_element),
             cx,
         )
     }

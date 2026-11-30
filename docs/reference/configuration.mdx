@@ -91,12 +91,15 @@ their id from the file name. [More about themes →](/customization/themes)
 
 | Key | Type | Default | |
 |---|---|---|---|
-| `tab_bar_position` | enum | `"left"` | `left` (sidebar) or `top` (strip). |
+| `tab_bar_position` | enum | `"left"` | `left` (sidebar), `top`, or `bottom` (strip). |
+| `tmux_tabs` | bool | `false` | Draw the tabs as tmux's window line. Independent of the sidebar: opening the rail leaves the line at its current top/bottom end. Its height is one terminal text row, so `tab_bar_height` does not apply. A legacy `tab_bar_position: "left"` is migrated to `"bottom"`. |
+| `tab_bar_height` | number | `48` | Height of the classic tab bar at the top or bottom, in pixels (32–72). Ignored by `tmux_tabs`. |
 | `new_tab_position` | enum | `"after-current"` | Or `end`. |
 | `confirm_close` | enum | `"when-busy"` | When closing a tab or pane asks first: `never`, `when-busy` (a program or agent is still running), `always` (even an idle shell). `ssh_warn_on_close` is honoured either way. |
 | `sidebar_auto_grouping` | bool | `true` | Groups unpinned tabs by repository (SSH tabs by host). Off: a flat list below the pinned groups, which show either way. Pinned groups and folds are stored with the workspace, not here. |
 | `sidebar_width` | number | `220` | Pixels (100–2000). |
 | `sidebar_collapsed` | bool | `false` | |
+| `sidebar_visible` | bool or null | `null` | With `tmux_tabs`, whether the rail is open. `null` follows the old layout (`tab_bar_position: "left"`). |
 | `right_panel_visible` | bool | `false` | |
 | `right_panel_width` | number | `260` | Pixels (100–2000). |
 | `right_panel_tab` | enum | `"info"` | `info`, `changes`, `files`. |

@@ -232,16 +232,30 @@ pub struct Config {
     pub new_tab_position: NewTabPosition,
     #[serde(default, deserialize_with = "de_lenient")]
     pub tab_bar_position: TabBarPosition,
-    #[serde(default, deserialize_with = "de_lenient")]
-    pub tab_bar_style: TabBarStyle,
+    /// Draw the tabs as tmux's window line instead of the app's chips. The
+    /// line has two ends and no left form; the sidebar is a separate surface
+    /// (see [`Config::sidebar_visible`]) and can stay open beside it.
+    ///
+    /// Older configs spelled this as a `tab_bar_style` enum; the alias and
+    /// lenient reader below keep those files working.
+    #[serde(default, alias = "tab_bar_style", deserialize_with = "de_tmux_tabs")]
+    pub tmux_tabs: bool,
     /// Height of the horizontal tab bar, in logical pixels, when the tabs
-    /// are along the top or the bottom. The left rail has its own width.
+    /// are along the top or the bottom and drawn in the app's own style. The
+    /// tmux line is one terminal text row and ignores this. The left rail has
+    /// its own width.
     #[serde(default = "default_tab_bar_height")]
     pub tab_bar_height: f32,
     #[serde(default = "default_sidebar_width")]
     pub sidebar_width: f32,
     #[serde(default)]
     pub sidebar_collapsed: bool,
+    /// Whether the left rail is shown while the tmux line is up. `None`
+    /// follows the old reading — a `left` tab-bar position meant a sidebar —
+    /// so upgrading keeps the layout the user was looking at. Ignored when
+    /// `tmux_tabs` is off, where `tab_bar_position` still chooses the layout.
+    #[serde(default)]
+    pub sidebar_visible: Option<bool>,
     #[serde(default)]
     pub right_panel_visible: bool,
     #[serde(default = "default_right_panel_width")]
@@ -634,22 +648,6 @@ pub enum TabBarPosition {
     Left,
 }
 
-/// How the tabs are drawn.
-///
-/// `Standard` is the app's own: rounded chips along the top/bottom or the
-/// rich rows in the left rail. `Tmux` is the terminal-multiplexer's window
-/// line — one row of `1:title` segments, at the top or the bottom, with no
-/// sidebar. It is a presentation choice only; clicking a segment still does
-/// everything a chip does.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum TabBarStyle {
-    #[default]
-    #[serde(rename = "default")]
-    Standard,
-    Tmux,
-}
-
 /// Native window backdrop material for the Windows GUI. Other platforms retain
 /// the value for config synchronization but do not use it for rendering.
 /// `Auto` keeps the legacy behavior where theme blur decides between blurred
@@ -852,10 +850,11 @@ impl Default for Config {
             scrollback_limit: 10_000,
             new_tab_position: NewTabPosition::AfterCurrent,
             tab_bar_position: TabBarPosition::Left,
-            tab_bar_style: TabBarStyle::Standard,
+            tmux_tabs: false,
             tab_bar_height: default_tab_bar_height(),
             sidebar_width: default_sidebar_width(),
             sidebar_collapsed: false,
+            sidebar_visible: None,
             right_panel_visible: false,
             right_panel_width: default_right_panel_width(),
             right_panel_tab: RightPanelTab::Info,
@@ -955,16 +954,52 @@ impl LoadOutcome {
 }
 
 impl Config {
-    /// Whether the tabs are drawn in the left rail. A tmux-style bar is
-    /// horizontal by definition, so a `Left` position under that style falls
-    /// back to the top rather than growing a second flavour of sidebar.
+    /// Whether the tabs are drawn in the left rail. With the tmux line up,
+    /// the rail has its own switch (and falls back to the old layout when
+    /// that switch has never been touched); otherwise the position still
+    /// chooses it.
     pub fn tabs_in_sidebar(&self) -> bool {
-        self.tab_bar_position == TabBarPosition::Left && self.tab_bar_style == TabBarStyle::Standard
+        match self.tmux_tabs {
+            true => self
+                .sidebar_visible
+                .unwrap_or(self.tab_bar_position == TabBarPosition::Left),
+            false => self.tab_bar_position == TabBarPosition::Left,
+        }
     }
 
     /// Whether the horizontal tab bar belongs at the bottom of the window.
     pub fn tab_bar_at_bottom(&self) -> bool {
         self.tab_bar_position == TabBarPosition::Bottom
+    }
+
+    /// Keep the layout to one the tmux line can actually draw: it has two
+    /// ends and no left form. A file written while the rail was still a
+    /// `tab_bar_position` left is migrated to the bottom (tmux's own status
+    /// line lives there), and the rail's visibility is remembered separately
+    /// so opening it later cannot move the line.
+    pub fn normalize_tmux_layout(&mut self) {
+        if self.tmux_tabs && self.tab_bar_position == TabBarPosition::Left {
+            self.tab_bar_position = TabBarPosition::Bottom;
+            self.sidebar_visible.get_or_insert(!self.sidebar_collapsed);
+        }
+    }
+
+    /// One terminal text row, in logical pixels — the same rounding the grid
+    /// uses, so the tmux line and the first line of terminal text sit on the
+    /// same height.
+    pub fn terminal_line_height(&self) -> f32 {
+        (self.font_size * self.line_height).round().max(1.0)
+    }
+
+    /// The height of the horizontal tab bar. The tmux line is one terminal
+    /// text row; the app's own chips keep the configured height.
+    pub fn horizontal_tab_bar_height(&self) -> f32 {
+        match self.tmux_tabs {
+            true => self.terminal_line_height(),
+            false => self
+                .tab_bar_height
+                .clamp(TAB_BAR_HEIGHT_MIN_STANDARD, TAB_BAR_HEIGHT_MAX),
+        }
     }
 
     pub fn load() -> Self {
@@ -1143,7 +1178,8 @@ impl Config {
         }
         self.tab_bar_height = self
             .tab_bar_height
-            .clamp(tab_bar_min_height(self.tab_bar_style), TAB_BAR_HEIGHT_MAX);
+            .clamp(TAB_BAR_HEIGHT_MIN_STANDARD, TAB_BAR_HEIGHT_MAX);
+        self.normalize_tmux_layout();
         if !self.ui_font_size.is_finite() || self.ui_font_size <= 0.0 {
             self.ui_font_size = default_ui_font_size();
         }
@@ -1737,18 +1773,7 @@ pub const TERMINAL_PADDING_MAX: f32 = 32.0;
 pub const TAB_BAR_HEIGHT_DEFAULT: f32 = 48.0;
 /// The classic chips are 30 px tall, so the bar has to clear them.
 pub const TAB_BAR_HEIGHT_MIN_STANDARD: f32 = 32.0;
-/// The tmux line is text, and tmux itself draws it at one text row's height.
-/// Sixteen leaves room for the 12 px label plus its rule.
-pub const TAB_BAR_HEIGHT_MIN_TMUX: f32 = 16.0;
 pub const TAB_BAR_HEIGHT_MAX: f32 = 72.0;
-
-/// The shortest the horizontal bar may be drawn in `style`.
-pub fn tab_bar_min_height(style: TabBarStyle) -> f32 {
-    match style {
-        TabBarStyle::Standard => TAB_BAR_HEIGHT_MIN_STANDARD,
-        TabBarStyle::Tmux => TAB_BAR_HEIGHT_MIN_TMUX,
-    }
-}
 
 fn default_terminal_padding() -> f32 {
     TERMINAL_PADDING_DEFAULT
@@ -1809,6 +1834,32 @@ where
         log::warn!("ignoring invalid config value {value}: {e}; using default");
         T::default()
     }))
+}
+
+/// `tmux_tabs`, which older files spelled as `tab_bar_style: "tmux"`. A bad
+/// value falls back to the standard bar instead of failing the whole file.
+fn de_tmux_tabs<'de, D>(deserializer: D) -> Result<bool, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = serde_json::Value::deserialize(deserializer)?;
+    match &value {
+        serde_json::Value::Bool(on) => Ok(*on),
+        serde_json::Value::String(style) => match style.as_str() {
+            "tmux" => Ok(true),
+            "default" | "standard" => Ok(false),
+            other => {
+                log::warn!(
+                    "ignoring invalid `tab_bar_style` {other:?}; using the standard tab bar"
+                );
+                Ok(false)
+            }
+        },
+        other => {
+            log::warn!("ignoring invalid `tmux_tabs` {other}; using the standard tab bar");
+            Ok(false)
+        }
+    }
 }
 
 /// `shell`, read the way Settings writes it: no program means the login
@@ -2364,7 +2415,7 @@ mod tests {
         assert_eq!(cfg.new_tab_position, NewTabPosition::AfterCurrent);
         assert_eq!(cfg.notify_on_command_finish, NotifyMode::Unfocused);
         assert_eq!(cfg.tab_bar_position, TabBarPosition::Left);
-        assert_eq!(cfg.tab_bar_style, TabBarStyle::Standard);
+        assert!(!cfg.tmux_tabs);
 
         let cfg: Config = serde_json::from_str(
             r#"{"new_tab_position": "end", "notify_on_command_finish": "always", "tab_bar_position": "top"}"#,
@@ -2378,11 +2429,17 @@ mod tests {
             serde_json::from_str(r#"{"tab_bar_position": "bottom", "tab_bar_style": "tmux"}"#)
                 .unwrap();
         assert_eq!(cfg.tab_bar_position, TabBarPosition::Bottom);
-        assert_eq!(cfg.tab_bar_style, TabBarStyle::Tmux);
+        assert!(
+            cfg.tmux_tabs,
+            "the old spelling still turns the tmux line on"
+        );
+
+        let cfg: Config = serde_json::from_str(r#"{"tmux_tabs": true}"#).unwrap();
+        assert!(cfg.tmux_tabs);
     }
 
     #[test]
-    fn only_the_classic_left_position_is_a_sidebar() {
+    fn the_tmux_rail_is_independent_of_where_the_line_sits() {
         let mut cfg = Config::default();
         assert!(cfg.tabs_in_sidebar());
 
@@ -2391,11 +2448,54 @@ mod tests {
         cfg.tab_bar_position = TabBarPosition::Bottom;
         assert!(!cfg.tabs_in_sidebar());
 
-        // The tmux line is horizontal even when a hand-edited file asks for
-        // the left: there is no vertical flavour of it to draw.
+        // Turning the tmux line on keeps the rail the old layout was showing,
+        // but from here the two are separate: the line can stay at the bottom
+        // while the grouped tab list is open beside it.
+        cfg.tab_bar_position = TabBarPosition::Bottom;
+        cfg.tmux_tabs = true;
+        assert!(
+            !cfg.tabs_in_sidebar(),
+            "bottom meant no rail before the switch"
+        );
+        cfg.sidebar_visible = Some(true);
+        assert!(cfg.tabs_in_sidebar());
+        assert_eq!(cfg.tab_bar_position, TabBarPosition::Bottom);
+
         cfg.tab_bar_position = TabBarPosition::Left;
-        cfg.tab_bar_style = TabBarStyle::Tmux;
+        cfg.sidebar_visible = None;
+        assert!(
+            cfg.tabs_in_sidebar(),
+            "the old left rail still reads as one"
+        );
+
+        // Loading such a file migrates it to a position the tmux line can
+        // draw, keeping whether the old rail was open as a separate fact.
+        cfg.sidebar_collapsed = true;
+        cfg.normalize_tmux_layout();
+        assert_eq!(cfg.tab_bar_position, TabBarPosition::Bottom);
+        assert_eq!(cfg.sidebar_visible, Some(false));
         assert!(!cfg.tabs_in_sidebar());
+
+        // Classic tabs ignore the independent switch: the position decides.
+        cfg.tmux_tabs = false;
+        cfg.tab_bar_position = TabBarPosition::Bottom;
+        cfg.sidebar_visible = Some(true);
+        assert!(!cfg.tabs_in_sidebar());
+    }
+
+    #[test]
+    fn the_tmux_line_is_one_terminal_text_row() {
+        let mut cfg = Config::default();
+        cfg.font_size = 20.0;
+        cfg.line_height = 1.5;
+        cfg.tab_bar_height = 72.0;
+
+        assert!(!cfg.tmux_tabs);
+        assert_eq!(cfg.horizontal_tab_bar_height(), 72.0);
+
+        cfg.tmux_tabs = true;
+        assert_eq!(cfg.terminal_line_height(), 30.0);
+        assert_eq!(cfg.horizontal_tab_bar_height(), 30.0);
     }
 
     #[test]

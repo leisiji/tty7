@@ -2265,21 +2265,17 @@ impl Tty7App {
     /// chips show, with the same click and context-menu behaviour — only the
     /// paint is the multiplexer's.
     ///
-    /// The row is a `tab_bar_style` of its own rather than a skin on the
+    /// The row is a `tmux_tabs` surface of its own rather than a skin on the
     /// chips: tmux's line is a single text run with no card around each
     /// tab, and pretending the chips are one never stops looking like chips.
     pub(crate) fn tab_strip_tmux(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let active = self.active;
-        // tmux's line is one text row. The bar may be configured as low as
-        // 16 px, so the segment's own padding, type size, avatar and the +
-        // tile all shrink with it rather than insisting on a 30 px chip's
-        // geometry.
-        let bar_height = cx.global::<Config>().tab_bar_height.clamp(
-            crate::core::config::tab_bar_min_height(crate::core::config::TabBarStyle::Tmux),
-            crate::core::config::TAB_BAR_HEIGHT_MAX,
-        );
-        let inner = (bar_height - 4.).max(10.);
-        let text_px = inner.min(14.);
+        // tmux's line is one terminal text row, and the type in it is the
+        // terminal's own size — no separate height setting to keep in sync.
+        let cfg = cx.global::<Config>();
+        let bar_height = cfg.terminal_line_height();
+        let inner = bar_height;
+        let text_px = cfg.font_size;
         let edge = (bar_height * 0.15).clamp(2., 8.);
         let mut segments = h_flex()
             .flex_1()
@@ -2316,7 +2312,7 @@ impl Tty7App {
                 .items_center()
                 .rounded(px(4.))
                 .text_size(px(text_px))
-                .line_height(px(text_px))
+                .line_height(px(inner))
                 .cursor_pointer()
                 .when(is_active, |s| {
                     s.bg(cx.theme().primary)
@@ -2372,10 +2368,10 @@ impl Tty7App {
                 });
             segments = segments.child(segment);
         }
-        // Below a chip's height the 32 px new-tab tile would be taller than
-        // the bar; a one-row tmux line has no room for it, and New Tab is a
-        // keypress away.
-        let add = (bar_height >= 24.).then(|| {
+        // A one-row line still fits the smallest tile; only a terminal font
+        // too short to hold it drops the button, where New Tab is a keypress
+        // away anyway.
+        let add = (bar_height >= 18.).then(|| {
             div().flex_shrink_0().child(self.new_tab_button_sized(
                 "tmux-tab-add",
                 inner.min(24.).max(18.),

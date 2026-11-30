@@ -727,8 +727,8 @@ fn settings_search_entries() -> &'static [SearchEntry] {
         },
         SearchEntry {
             section: General,
-            title: SettingsTabBarStyle,
-            keywords: SettingsSearchTabBarStyleKeywords,
+            title: SettingsTmuxTabs,
+            keywords: SettingsSearchTmuxTabsKeywords,
         },
         SearchEntry {
             section: General,
@@ -866,7 +866,7 @@ impl SearchEntry {
             L10nKey::SettingsScrollback => "scrollback_limit",
             L10nKey::SettingsNewTabPosition => "new_tab_position",
             L10nKey::SettingsConfirmClose => "confirm_close",
-            L10nKey::SettingsTabBarStyle => "tab_bar_style",
+            L10nKey::SettingsTmuxTabs => "tmux_tabs",
             L10nKey::SettingsTabBarPosition => "tab_bar_position",
             L10nKey::SettingsTabBarHeight => "tab_bar_height",
             L10nKey::SettingsSidebarGrouping => "sidebar_auto_grouping",
@@ -990,7 +990,7 @@ impl SearchEntry {
             L10nKey::SettingsShowTrayIcon => t(L10nKey::SettingsShowTrayIconDesc),
             L10nKey::SettingsNewTabPosition => t(L10nKey::SettingsNewTabPositionDesc),
             L10nKey::SettingsConfirmClose => t(L10nKey::SettingsConfirmCloseDesc),
-            L10nKey::SettingsTabBarStyle => t(L10nKey::SettingsTabBarStyleDesc),
+            L10nKey::SettingsTmuxTabs => t(L10nKey::SettingsTmuxTabsDesc),
             L10nKey::SettingsTabBarPosition => t(L10nKey::SettingsTabBarPositionDesc),
             L10nKey::SettingsTabBarHeight => t(L10nKey::SettingsTabBarHeightDesc),
             L10nKey::SettingsSidebarGrouping => t(L10nKey::SettingsSidebarGroupingDesc),
@@ -1043,7 +1043,7 @@ impl SearchEntry {
             L10nKey::SettingsScrollback => cfg.scrollback_limit != defaults.scrollback_limit,
             L10nKey::SettingsNewTabPosition => cfg.new_tab_position != defaults.new_tab_position,
             L10nKey::SettingsConfirmClose => cfg.confirm_close != defaults.confirm_close,
-            L10nKey::SettingsTabBarStyle => cfg.tab_bar_style != defaults.tab_bar_style,
+            L10nKey::SettingsTmuxTabs => cfg.tmux_tabs != defaults.tmux_tabs,
             L10nKey::SettingsTabBarPosition => cfg.tab_bar_position != defaults.tab_bar_position,
             L10nKey::SettingsTabBarHeight => cfg.tab_bar_height != defaults.tab_bar_height,
             L10nKey::SettingsSidebarGrouping => {

@@ -16,10 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Zero fills the pane edge-to-edge, including in fullscreen; the vertical
   half is half the chosen value, as it always was. A rearrangeable pane also
   gives up its grip strip at zero, so the grid starts at the very top. The
-  horizontal tab bar has its own **Tab bar height** setting. The classic
-  chips stop at 32 px; the tmux line may go down to 16 px — one text row,
-  as tmux draws it — and its labels, avatars and new-tab tile shrink to fit
-  (the tile is left out below 24 px). 48 px was too tall for that strip.
+  classic horizontal tab bar has its own **Tab bar height** setting; the
+  tmux-style line ignores it and is drawn at one terminal text row.
 
 - **Focus-follows-mouse waits for the pointer to move.** A keyboard pane
   switch (Alt+P, or any focus command) no longer gets reverted by a synthetic
@@ -41,11 +39,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   it. The composer moves to `Ctrl+Alt+I` off macOS, where `Ctrl+Shift+I` used
   to toggle it.
 
-- **A tmux-style tab bar.** `tab_bar_style: "tmux"` draws the tabs as the
-  multiplexer's window line — `1:title`, `2:title`, the current one starred —
-  instead of rounded chips or the left rail. `tab_bar_position` now also
-  accepts `"bottom"`, so the line can sit at either end of the window. Both
-  are in Settings → Tabs, and the context menus keep working on every segment.
+- **A tmux-style tab bar.** The independent `tmux_tabs` switch draws the
+  tabs as the multiplexer's window line — `1:title`, `2:title`, the current
+  one starred — instead of rounded chips. It no longer excludes the sidebar:
+  opening the rail leaves the line at the end it was already on, so a bottom
+  status line stays at the bottom. Its height and type follow the terminal
+  font — one text row, no separate height setting — and `tab_bar_position`
+  also accepts `"bottom"`, so the line can sit at either end. Both controls
+  are in Settings → Tabs, and the context menus keep working on every
+  segment. Older `tab_bar_style: "tmux"` files still load; a leftover
+  `tab_bar_position: "left"` moves to the bottom, since the line has no left
+  form.
 
 - **The terminal context menu's shortcuts are configurable.** Copy, Cut,
   Paste, Select All, the four file-link commands, and the rest of the pane
