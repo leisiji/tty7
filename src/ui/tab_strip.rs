@@ -2262,12 +2262,19 @@ impl Tty7App {
 
     /// The tabs as tmux draws its window line: `1:title`, `2:title` in one
     /// row, the current one marked `*` and filled. It is the same list the
-    /// chips show, with the same click and context-menu behaviour — only the
-    /// paint is the multiplexer's.
+    /// chips show, with the same click, drag and context-menu behaviour —
+    /// only the paint is the multiplexer's.
     ///
     /// The row is a `tmux_tabs` surface of its own rather than a skin on the
     /// chips: tmux's line is a single text run with no card around each
     /// tab, and pretending the chips are one never stops looking like chips.
+    ///
+    /// Reordering is the chips' own gesture, on the same [`Surface::Strip`]:
+    /// a segment picked up and carried past its neighbours slides them aside,
+    /// and carried out over the panes it offers the same merge a chip drag
+    /// does. The numbers stay with the tabs they name while one is in the
+    /// air — tmux numbers windows, not places — and are handed out again by
+    /// position once the drop has landed.
     pub(crate) fn tab_strip_tmux(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let active = self.active;
         // tmux's line is one terminal text row, and the type in it is the
@@ -2277,15 +2284,38 @@ impl Tty7App {
         let inner = bar_height;
         let text_px = cfg.font_size;
         let edge = (bar_height * 0.15).clamp(2., 8.);
+        // The gap the segments are laid out with, which is what a neighbour
+        // slides across when the dragged one passes it.
+        let gap = 2.;
         let mut segments = h_flex()
             .flex_1()
             .min_w_0()
             .items_center()
-            .gap(px(2.))
+            .gap(px(gap))
             .overflow_hidden();
-        for i in 0..self.tabs.len() {
+        // Held by the app rather than by the frame, and blanked here for the
+        // reason the chips blank them: a drag reads the gaps between the
+        // segments a frame later than the one that drew them, and a segment
+        // this frame does not draw must leave nothing behind to aim at.
+        let slots = self.strip_slots.clone();
+        *slots.borrow_mut() = vec![Bounds::default(); self.tabs.len()];
+        let preview = reorder::preview(
+            &self.reorder,
+            &Surface::Strip,
+            self.tabs.len(),
+            window.mouse_position(),
+        );
+        let display: Vec<usize> = match &preview {
+            Some(p) => {
+                reorder::set_pending(&self.reorder, &Surface::Strip, p.order.clone());
+                p.order.clone()
+            }
+            None => (0..self.tabs.len()).collect(),
+        };
+        for i in display {
             let tab = &self.tabs[i];
             let is_active = i == active;
+            let dragged = preview.as_ref().is_some_and(|p| p.from == i);
             let label = self.tab_label(tab, i, Some(window), cx);
             let agent = tab.agent(cx).or_else(|| tab.asleep_agent());
             let status = tab.agent_status(cx);
@@ -2304,6 +2334,26 @@ impl Tty7App {
             let menu_app = cx.entity().downgrade();
             let segment = h_flex()
                 .id(("tmux-tab", i))
+                .on_drag(DragTab, {
+                    let state = self.reorder.clone();
+                    let slots = slots.clone();
+                    let id = tab.tree_id.get();
+                    move |_drag, grab, _window, cx| {
+                        cx.stop_propagation();
+                        *state.borrow_mut() = Some(
+                            Reorder::new(
+                                Surface::Strip,
+                                i,
+                                slots.borrow().clone(),
+                                Axis::Horizontal,
+                                px(gap),
+                                grab,
+                            )
+                            .of_tab(id),
+                        );
+                        cx.new(|_| DragTab)
+                    }
+                })
                 .flex_shrink_0()
                 .min_w_0()
                 .h(px(inner))
@@ -2322,6 +2372,25 @@ impl Tty7App {
                     s.text_color(cx.theme().muted_foreground)
                         .hover(|s| s.bg(cx.theme().muted))
                 })
+                // Faded as well as moved: the segment in the hand is the one
+                // being carried, and the row it came from should read as
+                // having given it up.
+                .when(dragged, |s| s.opacity(0.75))
+                .child(
+                    canvas(
+                        {
+                            let slots = slots.clone();
+                            move |bounds, _window, _cx| {
+                                if let Some(slot) = slots.borrow_mut().get_mut(i) {
+                                    *slot = bounds;
+                                }
+                            }
+                        },
+                        |_, _, _, _| {},
+                    )
+                    .absolute()
+                    .inset_0(),
+                )
                 // The press is held back the way a chip holds it; the release
                 // activates, so a press that becomes a drag never switches.
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -2366,7 +2435,29 @@ impl Tty7App {
                 .context_menu(move |menu, window, cx| {
                     Self::tab_context_menu(menu, i, false, &menu_app, window, cx)
                 });
-            segments = segments.child(segment);
+            // The held segment follows the pointer; the rest slide across by
+            // the width of the one that left, so the line opens a place for
+            // it rather than jumping to the order it would land in.
+            segments = segments.child(match &preview {
+                Some(p) if p.from == i => {
+                    deferred(segment.relative().left(p.held)).into_any_element()
+                }
+                Some(p) => {
+                    let offset = p.offsets[i].as_f32();
+                    segment
+                        .with_animation(
+                            (
+                                SharedString::from(format!("tmux-slide-{}", p.generation)),
+                                i,
+                            ),
+                            Animation::new(std::time::Duration::from_millis(REORDER_SLIDE_MS))
+                                .with_easing(ease_out_quint()),
+                            move |el, delta| el.left(px(offset * (1. - delta))),
+                        )
+                        .into_any_element()
+                }
+                None => segment.into_any_element(),
+            });
         }
         // A one-row line still fits the smallest tile; only a terminal font
         // too short to hold it drops the button, where New Tab is a keypress
@@ -4346,5 +4437,72 @@ mod tests {
         let named = menu_agents(&few, &two, now);
         assert_eq!(named, vec![CLIAgent::Claude, CLIAgent::Codex]);
         assert_eq!(named.len(), few.len());
+    }
+}
+
+#[cfg(test)]
+mod tmux_reorder_tests {
+    use crate::core::config::Config;
+    use crate::ui::app::test_window::harness_with_tabs;
+    use gpui::{Modifiers, MouseButton, TestAppContext, point, px};
+
+    /// The tmux line is a tab surface like the chips, so a segment can be
+    /// picked up and carried past its neighbours. It used to answer the press
+    /// and nothing else — no drag of its own, no bounds for one to aim at —
+    /// which left the one surface with no card around a tab as the only one
+    /// whose order could not be changed by hand.
+    #[gpui::test]
+    fn a_segment_carried_to_the_end_of_the_tmux_line_moves_its_tab(cx: &mut TestAppContext) {
+        // Held for the life of the test: dropping the daemon end of a pane's
+        // transport tears the pane down under the assertions.
+        let (app, mut vcx, _streams) = harness_with_tabs(cx, 3);
+        vcx.update(|_, cx| {
+            let mut cfg = cx.global::<Config>().clone();
+            cfg.tmux_tabs = true;
+            cfg.cursor_blink = false;
+            cx.set_global(cfg);
+        });
+        vcx.update(|window, _| window.refresh());
+        vcx.run_until_parked();
+
+        let (before, slots) = app.update_in(&mut vcx, |app, _, _| {
+            (
+                app.tabs.iter().map(|t| t.tree_id.get()).collect::<Vec<_>>(),
+                app.strip_slots.borrow().clone(),
+            )
+        });
+        assert_eq!(slots.len(), 3, "the line measures every segment it draws");
+        assert!(
+            slots.iter().all(|b| b.size.width > px(0.)),
+            "a drag has to have bounds to aim at: {slots:?}"
+        );
+
+        // Picked up the way a hand picks a tab up: the drag starts on the
+        // first move past the threshold, so the grab is measured a few pixels
+        // from where the press landed — not at the far end of the gesture.
+        let from = slots[0].center();
+        let to = slots[2].center();
+        vcx.simulate_mouse_move(from, None, Modifiers::none());
+        vcx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+        vcx.simulate_mouse_move(
+            point(from.x + px(4.), from.y),
+            MouseButton::Left,
+            Modifiers::none(),
+        );
+        vcx.simulate_mouse_move(to, MouseButton::Left, Modifiers::none());
+        vcx.run_until_parked();
+        vcx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+        vcx.run_until_parked();
+
+        let (after, active) = app.update_in(&mut vcx, |app, _, _| {
+            (
+                app.tabs.iter().map(|t| t.tree_id.get()).collect::<Vec<_>>(),
+                app.active,
+            )
+        });
+        assert_eq!(after, vec![before[1], before[2], before[0]]);
+        // The tab that was on screen is still the one on screen: a press that
+        // turned into a drag must not also switch.
+        assert_eq!(after[active], before[0], "the drag switched tabs");
     }
 }
