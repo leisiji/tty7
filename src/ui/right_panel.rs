@@ -511,6 +511,22 @@ impl Tty7App {
         cx.notify();
     }
 
+    /// A tab as a switch: opens the panel on `tab`, or puts the panel away
+    /// when `tab` is what it is already showing.
+    ///
+    /// This is what a key wants to be bound to. `set_right_panel_tab` only
+    /// ever opens, so a chord on it can bring the Files tree up but has no way
+    /// to take it down again short of a second chord for the whole panel; this
+    /// one press does both, and a press while another tab is showing switches
+    /// to this one rather than closing anything.
+    pub(crate) fn toggle_right_panel_tab(&mut self, tab: RightPanelTab, cx: &mut Context<Self>) {
+        if self.right_panel_visible && self.right_panel_tab == shown_tab(tab) {
+            self.toggle_right_panel(cx);
+            return;
+        }
+        self.set_right_panel_tab(tab, cx);
+    }
+
     pub(crate) fn set_right_panel_tab(&mut self, tab: RightPanelTab, cx: &mut Context<Self>) {
         // Every way to find in files ends here, and none of them has a
         // `Window` to move focus with; the Files field takes it on its next
@@ -2254,5 +2270,74 @@ mod tests {
             None,
             "there is no sensible clipboard form of two coloured numbers"
         );
+    }
+}
+
+#[cfg(test)]
+mod gpui_tests {
+    use crate::core::config::RightPanelTab;
+    use crate::ui::app::Tty7App;
+    use gpui::{Entity, TestAppContext, VisualTestContext};
+
+    fn panel(app: &Entity<Tty7App>, vcx: &mut VisualTestContext) -> (bool, RightPanelTab) {
+        vcx.update(|_, cx| {
+            let app = app.read(cx);
+            (app.right_panel_visible, app.right_panel_tab)
+        })
+    }
+
+    /// The Files action is a switch: the same press that brings the tree up
+    /// takes it down again. It used to only ever open, so a key bound to it
+    /// could show the Files tab but had no way back — closing meant a second
+    /// chord for the whole panel, or the mouse.
+    #[gpui::test]
+    fn the_files_tab_opens_then_closes_on_one_action(cx: &mut TestAppContext) {
+        let (app, mut vcx, _stream) = crate::ui::app::test_window::harness_with_pane(cx);
+
+        app.update_in(&mut vcx, |app, _, cx| {
+            app.right_panel_visible = false;
+            app.toggle_right_panel_tab(RightPanelTab::Files, cx);
+        });
+        assert_eq!(panel(&app, &mut vcx), (true, RightPanelTab::Files));
+
+        app.update_in(&mut vcx, |app, _, cx| {
+            app.toggle_right_panel_tab(RightPanelTab::Files, cx)
+        });
+        assert!(
+            !panel(&app, &mut vcx).0,
+            "a second press on the tab that is already showing puts the panel away"
+        );
+
+        app.update_in(&mut vcx, |app, _, cx| {
+            app.toggle_right_panel_tab(RightPanelTab::Files, cx)
+        });
+        assert_eq!(panel(&app, &mut vcx), (true, RightPanelTab::Files));
+    }
+
+    /// A press while another tab is showing is a switch to Files, not a close:
+    /// only the tab already on screen can be toggled off.
+    #[gpui::test]
+    fn the_files_tab_switches_from_another_tab_before_it_closes(cx: &mut TestAppContext) {
+        let (app, mut vcx, _stream) = crate::ui::app::test_window::harness_with_pane(cx);
+
+        app.update_in(&mut vcx, |app, _, cx| {
+            app.set_right_panel_tab(RightPanelTab::Info, cx);
+            app.toggle_right_panel_tab(RightPanelTab::Files, cx);
+        });
+        assert_eq!(panel(&app, &mut vcx), (true, RightPanelTab::Files));
+    }
+
+    /// The other tabs keep showing: `set_right_panel_tab` is what opens a tab
+    /// from inside the app (the panel's own tab row, a file opened from a
+    /// diff), and those callers mean "show it", never "put it away".
+    #[gpui::test]
+    fn showing_a_tab_never_closes_the_panel(cx: &mut TestAppContext) {
+        let (app, mut vcx, _stream) = crate::ui::app::test_window::harness_with_pane(cx);
+
+        app.update_in(&mut vcx, |app, _, cx| {
+            app.set_right_panel_tab(RightPanelTab::Files, cx);
+            app.set_right_panel_tab(RightPanelTab::Files, cx);
+        });
+        assert_eq!(panel(&app, &mut vcx), (true, RightPanelTab::Files));
     }
 }

@@ -7033,6 +7033,11 @@ impl Tty7App {
             ToggleTabSidebar => self.toggle_tab_sidebar(cx),
             ToggleLeftPanel => self.toggle_left_panel(cx),
             ToggleRightPanel => self.toggle_right_panel(cx),
+            // Files is a switch rather than a "show": one chord, or one
+            // palette row, brings the tree up and takes it down again.
+            ShowRightPanel(crate::core::config::RightPanelTab::Files) => {
+                self.toggle_right_panel_tab(crate::core::config::RightPanelTab::Files, cx)
+            }
             ShowRightPanel(tab) => self.set_right_panel_tab(tab, cx),
             ResetFontSize => self.reset_font_size(cx),
             FindInTerminal => {
@@ -10332,7 +10337,7 @@ impl Render for Tty7App {
                     this.set_right_panel_tab(crate::core::config::RightPanelTab::Scm, cx)
                 }))
                 .on_action(cx.listener(|this, _: &ShowRightPanelFiles, _window, cx| {
-                    this.set_right_panel_tab(crate::core::config::RightPanelTab::Files, cx)
+                    this.toggle_right_panel_tab(crate::core::config::RightPanelTab::Files, cx)
                 }))
                 .on_action(cx.listener(|this, _: &ShowRightPanelSearch, _window, cx| {
                     this.set_right_panel_tab(crate::core::config::RightPanelTab::Search, cx)

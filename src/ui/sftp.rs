@@ -387,11 +387,7 @@ pub(crate) fn free_local_path(
 impl Tty7App {
     pub(crate) fn toggle_sftp(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         use crate::core::config::RightPanelTab;
-        if self.right_panel_visible && self.right_panel_tab == RightPanelTab::Files {
-            self.toggle_right_panel(cx);
-            return;
-        }
-        self.set_right_panel_tab(RightPanelTab::Files, cx);
+        self.toggle_right_panel_tab(RightPanelTab::Files, cx);
     }
 
     pub(crate) fn sftp_sync_pane(

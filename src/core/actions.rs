@@ -87,6 +87,12 @@ actions!(
         // `Config::keybindings` is keyed by action name, so renaming it would
         // orphan every custom binding already on disk.
         ShowRightPanelChanges,
+        // Toggles, unlike the other three: a press while the Files tab is
+        // already showing puts the panel away, so one chord both opens and
+        // closes it (see `Tty7App::toggle_right_panel_tab`). The name stays
+        // `Show…` for the same reason `ShowRightPanelChanges` keeps its old
+        // one — `Config::keybindings` is keyed by action name, so renaming it
+        // would orphan every custom binding already on disk.
         ShowRightPanelFiles,
         ShowRightPanelSearch,
         ShowRightPanelGitHub,
