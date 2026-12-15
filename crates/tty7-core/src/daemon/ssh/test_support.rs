@@ -41,6 +41,13 @@ pub(crate) enum Subsystem {
     Sftp,
     /// CHANNEL_FAILURE: sshd with no `Subsystem sftp` line.
     Refused,
+    /// CHANNEL_FAILURE for the subsystem request, and SFTP behind an `exec`
+    /// request: sshd_config has no `Subsystem sftp` line, but the binary it
+    /// would have named is installed and runnable.
+    RefusedButRunnable,
+    /// CHANNEL_FAILURE for the subsystem request and for an `exec` too:
+    /// nothing on this server can start SFTP.
+    RefusedNoExec,
     /// Success, then the program behind it exits without a byte: a
     /// `Subsystem` line naming an sftp-server that is not installed.
     Exits,
@@ -109,7 +116,12 @@ impl server::Handler for Sshd {
         session: &mut Session,
     ) -> Result<(), Self::Error> {
         match self.subsystem {
-            Subsystem::Refused => session.channel_failure(channel)?,
+            // The two fallback shapes answer the subsystem request exactly as
+            // `Refused` does — that refusal is what sends the client looking
+            // for the binary. What tells them apart is `exec_request` below.
+            Subsystem::Refused | Subsystem::RefusedButRunnable | Subsystem::RefusedNoExec => {
+                session.channel_failure(channel)?
+            }
             Subsystem::Exits => {
                 session.channel_success(channel)?;
                 session.exit_status_request(channel, 127)?;
@@ -155,6 +167,20 @@ impl server::Handler for Sshd {
         _command: &[u8],
         session: &mut Session,
     ) -> Result<(), Self::Error> {
+        match self.subsystem {
+            Subsystem::RefusedButRunnable => {
+                session.channel_success(channel)?;
+                if let Some(ch) = self.channels.remove(&channel) {
+                    russh_sftp::server::run(ch.into_stream(), SftpServer).await;
+                }
+                return Ok(());
+            }
+            Subsystem::RefusedNoExec => {
+                session.channel_failure(channel)?;
+                return Ok(());
+            }
+            _ => {}
+        }
         session.channel_success(channel)?;
         if let Exec::Exits = self.exec {
             session.data(channel, &b"ok\n"[..])?;

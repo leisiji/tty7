@@ -24,6 +24,23 @@ Right-click a row for **Edit** (**Open** on a directory), **Download**,
 **Follow Symlink**, **Rename**, **chmod…**, and delete. The overflow menu adds
 **New Folder**, **New File**, **Upload…**, and **Refresh**.
 
+## Servers without `Subsystem sftp`
+
+A server whose `sshd_config` has no `Subsystem sftp` line answers the request
+for one with a plain refusal. That does not mean the file service is gone:
+`sftp-server` is a normal program that speaks SFTP on its standard input and
+output, and it is usually still installed. When the subsystem is refused, tty7
+starts that program as a command instead — `/usr/lib/openssh/sftp-server`,
+`/usr/libexec/openssh/sftp-server`, `/usr/lib/ssh/sftp-server`,
+`/usr/libexec/sftp-server`, then `sftp-server` from `PATH` — so the panel keeps
+working with nothing changed on the server. Every fallback is written to the
+log.
+
+If a machine disables SFTP on purpose, set `"sftp_exec_fallback": false` in
+`config.json` and tty7 reports the refusal instead of working around it.
+Turning the subsystem back on server-side (`Subsystem sftp internal-sftp`) is
+still the cleaner fix where you can.
+
 ## Editing
 
 Click a text file and it opens in the [built-in

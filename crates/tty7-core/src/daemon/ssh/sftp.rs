@@ -408,7 +408,13 @@ impl SftpManager {
                 return Ok(cached.sftp.clone());
             }
         }
-        let sftp = open_sftp(conn).await?;
+        // Read per open rather than cached with the session: this runs once
+        // per connection (the session below is cached by it), so a setting
+        // flipped in Settings reaches the next connect. A test that calls
+        // `open_sftp` passes the flag instead, so it never depends on the
+        // config file of whoever runs it.
+        let exec_fallback = crate::core::config::Config::load().sftp_exec_fallback;
+        let sftp = open_sftp(conn, exec_fallback).await?;
         *guard = Some(CachedSession {
             conn: Arc::downgrade(conn),
             sftp: sftp.clone(),
@@ -443,12 +449,64 @@ const SFTP_REFUSED: &str = "the server refused to start SFTP — its sshd_config
 const SFTP_EXITED: &str = "the server's SFTP program exited before it answered — is \
      sftp-server installed where its sshd_config `Subsystem sftp` line points?";
 
+/// Where an `sftp-server` may live, in the order worth trying.
+///
+/// sshd's `Subsystem sftp` line is one of the ways that program gets started,
+/// not the program itself: `sftp-server` is an ordinary filter that speaks
+/// SFTP on its standard input and output, so a server whose sshd_config has no
+/// subsystem line can still run it as a command. Hardened images, and hosts
+/// that install `openssh-client` without the server half, look exactly like
+/// that — the subsystem request is answered with CHANNEL_FAILURE while the
+/// binary sits there, perfectly runnable. The list is ordered by where the
+/// file lands on the platforms tty7 talks to: Debian and Ubuntu at the first
+/// path, Fedora and RHEL at the second, Arch at the third, and a bare
+/// `sftp-server` covers a system that puts it on `PATH`.
+const SFTP_SERVER_PATHS: &[&str] = &[
+    "/usr/lib/openssh/sftp-server",
+    "/usr/libexec/openssh/sftp-server",
+    "/usr/lib/ssh/sftp-server",
+    "/usr/libexec/sftp-server",
+    "sftp-server",
+];
+
+type SessionChannel = russh::Channel<russh::client::Msg>;
+
+/// What the server said when asked for its `sftp` subsystem.
+enum SubsystemReply {
+    /// CHANNEL_SUCCESS: the program behind `Subsystem sftp` is on the channel.
+    Started,
+    /// CHANNEL_FAILURE: sshd has no `Subsystem sftp` line to honour.
+    Refused,
+    /// The program was started and left before writing a byte.
+    Exited,
+    /// This text arrived where the version reply belongs.
+    Printed(Vec<u8>),
+}
+
+/// The answer to one `exec` of a candidate path.
+enum ExecReply {
+    /// CHANNEL_SUCCESS: something is running on the channel. Whether it is
+    /// sftp-server is decided by its first bytes, not by this.
+    Started,
+    /// CHANNEL_FAILURE, or the channel ending without one.
+    NotTaken,
+}
+
+/// Opens an SFTP session on `conn`.
+///
+/// The far end is started as the server's `sftp` subsystem when it has one.
+/// `exec_fallback` covers the servers that do not — see
+/// [`SFTP_SERVER_PATHS`].
+///
 /// SFTP failures that happen before the protocol starts all used to surface
 /// as the library's request timeout, ten seconds later, as "Timeout". Each
 /// has its own cause on the server and its own fix, so each is told apart
-/// here: the subsystem request's answer is read instead of ignored, and the
-/// first bytes back are checked to be an SFTP version reply.
-async fn open_sftp(conn: &Arc<SshConnection>) -> Result<Arc<SftpSession>, String> {
+/// here: the request's answer is read instead of ignored, and the first bytes
+/// back are checked to be an SFTP version reply.
+async fn open_sftp(
+    conn: &Arc<SshConnection>,
+    exec_fallback: bool,
+) -> Result<Arc<SftpSession>, String> {
     let mut channel = conn
         .open_session_channel()
         .await
@@ -457,10 +515,100 @@ async fn open_sftp(conn: &Arc<SshConnection>) -> Result<Arc<SftpSession>, String
         .request_subsystem(true, "sftp")
         .await
         .map_err(|e| format!("sftp subsystem request failed: {e}"))?;
-    match tokio::time::timeout(SUBSYSTEM_REPLY_TIMEOUT, subsystem_reply(&mut channel)).await {
-        Ok(reply) => reply?,
-        Err(_) => return Err("sftp subsystem request got no answer: Timeout".into()),
+    let reply =
+        match tokio::time::timeout(SUBSYSTEM_REPLY_TIMEOUT, subsystem_reply(&mut channel)).await {
+            Ok(reply) => reply,
+            Err(_) => return Err("sftp subsystem request got no answer: Timeout".into()),
+        };
+    match reply {
+        SubsystemReply::Started => sftp_from(channel).await,
+        SubsystemReply::Refused if exec_fallback => exec_sftp_server(conn, channel)
+            .await
+            .map_err(|e| format!("{SFTP_REFUSED}; {e}")),
+        SubsystemReply::Refused => Err(format!(
+            "{SFTP_REFUSED} (tty7 can start sftp-server as a command instead: set \
+             \"sftp_exec_fallback\": true in config.json)"
+        )),
+        SubsystemReply::Exited => Err(SFTP_EXITED.into()),
+        SubsystemReply::Printed(text) => Err(not_sftp(&text)),
     }
+}
+
+/// Starts `sftp-server` as an ordinary command on a server that has no
+/// `Subsystem sftp` line, and returns the session once the far end is known to
+/// be speaking SFTP.
+///
+/// `refused` is the channel the server declined to start a subsystem on. It is
+/// closed first: russh sends nothing for a channel that is dropped, and sshd
+/// counts every session still open against `MaxSessions`. Each candidate then
+/// gets a channel of its own, so one attempt cannot spoil the next — a session
+/// that turned a request down is not obliged to take another.
+///
+/// A path that is not installed still answers CHANNEL_SUCCESS — what fails is
+/// the shell that cannot find it, and it says so on the channel — so the
+/// decision is made on the bytes that follow, not on the reply. That is the
+/// same first-packet check the subsystem path goes through, which also turns
+/// a print-happy login shell into an explanation instead of a hang.
+async fn exec_sftp_server(
+    conn: &Arc<SshConnection>,
+    refused: SessionChannel,
+) -> Result<Arc<SftpSession>, String> {
+    let _ = refused.close().await;
+    let mut why = String::new();
+    for path in SFTP_SERVER_PATHS {
+        let mut channel = match conn.open_session_channel().await {
+            Ok(channel) => channel,
+            Err(e) => {
+                // The connection will not give us another session: the
+                // candidates left cannot be tried, and whatever the last one
+                // said is worth keeping.
+                let said = if why.is_empty() {
+                    String::new()
+                } else {
+                    format!("{why}; ")
+                };
+                return Err(format!("{said}no channel left for {path}: {e}"));
+            }
+        };
+        let started = channel.exec(true, *path).await.is_ok()
+            && matches!(
+                tokio::time::timeout(SUBSYSTEM_REPLY_TIMEOUT, exec_reply(&mut channel)).await,
+                Ok(ExecReply::Started)
+            );
+        if !started {
+            let _ = channel.close().await;
+            continue;
+        }
+        match tokio::time::timeout(SUBSYSTEM_REPLY_TIMEOUT, sftp_from(channel)).await {
+            Ok(Ok(sftp)) => {
+                log::info!(
+                    "ssh {:?}: no `Subsystem sftp`; running {path} as a command instead",
+                    conn.key()
+                );
+                return Ok(sftp);
+            }
+            // A stream that turns out not to be SFTP closes its channel on
+            // the way out, so the next candidate starts from nothing.
+            Ok(Err(e)) => why = format!("{path}: {e}"),
+            Err(_) => why = format!("{path}: no answer: Timeout"),
+        }
+    }
+    let last = if why.is_empty() {
+        String::new()
+    } else {
+        format!(" ({why})")
+    };
+    Err(format!(
+        "none of {} could be started as a command either — the package that \
+         carries sftp-server may not be installed, or an sshd `ForceCommand` \
+         forbids running it{last}",
+        SFTP_SERVER_PATHS.join(", "),
+    ))
+}
+
+/// Reads the session's first packet as an SFTP version reply, then hands the
+/// stream to the library.
+async fn sftp_from(channel: SessionChannel) -> Result<Arc<SftpSession>, String> {
     let (verdict_tx, verdict_rx) = tokio::sync::oneshot::channel();
     let stream = FirstPacketProbe::new(channel.into_stream(), verdict_tx);
     // Biased, verdict first: a rejected probe hands the library an end of
@@ -475,15 +623,38 @@ async fn open_sftp(conn: &Arc<SshConnection>) -> Result<Arc<SftpSession>, String
     }
 }
 
-async fn subsystem_reply(channel: &mut russh::Channel<russh::client::Msg>) -> Result<(), String> {
+async fn subsystem_reply(channel: &mut SessionChannel) -> SubsystemReply {
     use russh::ChannelMsg;
     loop {
         match channel.wait().await {
-            Some(ChannelMsg::Success) => return Ok(()),
-            Some(ChannelMsg::Failure) => return Err(SFTP_REFUSED.into()),
-            Some(ChannelMsg::Data { data }) => return Err(not_sftp(&data)),
+            Some(ChannelMsg::Success) => return SubsystemReply::Started,
+            Some(ChannelMsg::Failure) => return SubsystemReply::Refused,
+            // russh hands channel data over as a `Bytes`, and this is the one
+            // place it is kept past the match: the text a login shell printed
+            // is small, and `not_sftp` wants a slice of it.
+            Some(ChannelMsg::Data { data }) => {
+                return SubsystemReply::Printed(data.to_vec());
+            }
             Some(ChannelMsg::Eof | ChannelMsg::Close | ChannelMsg::ExitStatus { .. }) | None => {
-                return Err(SFTP_EXITED.into());
+                return SubsystemReply::Exited;
+            }
+            Some(_) => {}
+        }
+    }
+}
+
+async fn exec_reply(channel: &mut SessionChannel) -> ExecReply {
+    use russh::ChannelMsg;
+    loop {
+        match channel.wait().await {
+            Some(ChannelMsg::Success) => return ExecReply::Started,
+            // CHANNEL_FAILURE is the answer `NotTaken` is named for: sshd
+            // will not run this command. Nothing else follows it on the
+            // channel, so staying in the loop only burns the timeout — and
+            // with five candidate paths that is the whole budget.
+            Some(ChannelMsg::Failure) => return ExecReply::NotTaken,
+            Some(ChannelMsg::Eof | ChannelMsg::Close | ChannelMsg::ExitStatus { .. }) | None => {
+                return ExecReply::NotTaken;
             }
             Some(_) => {}
         }
@@ -1123,8 +1294,15 @@ mod tests {
     /// well inside the library's own 10s request timeout so a test that
     /// waits that long fails instead of passing on the old message.
     async fn start_sftp(subsystem: Subsystem) -> Result<Arc<SftpSession>, String> {
+        start_sftp_with(subsystem, true).await
+    }
+
+    async fn start_sftp_with(
+        subsystem: Subsystem,
+        exec_fallback: bool,
+    ) -> Result<Arc<SftpSession>, String> {
         let sshd = FakeSshd::with_subsystem(subsystem).await;
-        tokio::time::timeout(Duration::from_secs(5), open_sftp(&sshd.conn))
+        tokio::time::timeout(Duration::from_secs(5), open_sftp(&sshd.conn, exec_fallback))
             .await
             .unwrap_or_else(|_| Err("still waiting after 5s".into()))
     }
@@ -1141,8 +1319,33 @@ mod tests {
     /// out the init timeout and then said only "Timeout".
     #[tokio::test]
     async fn a_refused_sftp_subsystem_is_reported_as_refused() {
-        let err = start_sftp(Subsystem::Refused).await.err().expect("refused");
+        let err = start_sftp_with(Subsystem::Refused, false)
+            .await
+            .err()
+            .expect("refused");
         assert!(err.contains("Subsystem sftp"), "{err}");
+    }
+
+    /// The servers this was written for: `Subsystem sftp` commented out of
+    /// sshd_config, `sftp-server` still installed and runnable as a command.
+    /// The subsystem request is refused and the panel works anyway.
+    #[tokio::test]
+    async fn a_server_without_the_subsystem_still_opens_through_the_binary() {
+        start_sftp(Subsystem::RefusedButRunnable)
+            .await
+            .expect("sftp-server started as a command");
+    }
+
+    /// Both roads shut: the subsystem is refused and no candidate path can be
+    /// run either. The message has to name both.
+    #[tokio::test]
+    async fn a_server_with_neither_a_subsystem_nor_a_binary_says_both() {
+        let err = start_sftp(Subsystem::RefusedNoExec)
+            .await
+            .err()
+            .expect("nothing to start");
+        assert!(err.contains("Subsystem sftp"), "{err}");
+        assert!(err.contains("/usr/lib/openssh/sftp-server"), "{err}");
     }
 
     #[tokio::test]

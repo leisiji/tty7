@@ -226,6 +226,17 @@ pub struct Config {
     pub link_file_open: Option<LinkFileOpen>,
     pub link_file_command: Option<String>,
     pub ssh_loopback_forward: bool,
+    /// Start `sftp-server` as an ordinary command when the server's sshd has
+    /// no `Subsystem sftp` line.
+    ///
+    /// On by default: `sftp-server` is a plain filter on stdin and stdout, so
+    /// a server that refuses the subsystem request can still run it — a
+    /// hardened `sshd_config` and an `openssh-client`-only install both look
+    /// like that, and the Files panel used to be dead on both. Some sites
+    /// disable SFTP on purpose, though, which is why every fallback is logged
+    /// and this can be turned off.
+    #[serde(default = "default_true")]
+    pub sftp_exec_fallback: bool,
     pub cursor_blink: bool,
     pub scrollback_limit: usize,
     #[serde(default, deserialize_with = "de_lenient")]
@@ -846,6 +857,7 @@ impl Default for Config {
             link_file_open: Some(LinkFileOpen::Internal),
             link_file_command: None,
             ssh_loopback_forward: true,
+            sftp_exec_fallback: true,
             cursor_blink: true,
             scrollback_limit: 10_000,
             new_tab_position: NewTabPosition::AfterCurrent,

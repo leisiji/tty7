@@ -62,6 +62,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **SFTP works on servers whose sshd has no `Subsystem sftp`.** The file panel
+  used to die with "the server refused to start SFTP" on hosts that comment the
+  subsystem line out of `sshd_config` while still installing `sftp-server` —
+  the two machines behind this report both did. `sftp-server` is an ordinary
+  filter on stdin and stdout, so tty7 now runs it as a command on that refusal
+  (`/usr/lib/openssh/sftp-server`, the RHEL and Arch paths, then `PATH`),
+  keeping every part of the panel: browsing, the editor, transfers, chmod and
+  symlinks. Each fallback is logged, and `"sftp_exec_fallback": false` in
+  `config.json` turns it off for servers that disabled SFTP on purpose.
+
 - **SGR underlines are painted from the cell buffer.** Underlined text
   (`ESC[4m`, and its curly variant) could go missing because the line rode
   gpui's shaped-text run and its position was clipped by the cell box. Single
